@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
 from rest_framework import serializers
 from .models import Brand, Category, Product
@@ -108,14 +109,16 @@ class ProductSerializer(serializers.ModelSerializer):
 from .models import Deal, DealComponent
 
 class DealComponentSerializer(serializers.ModelSerializer):
-    productId = serializers.UUIDField(source="product.id")
+    productId = serializers.UUIDField(source="product.id", read_only=True)
     productName = serializers.CharField(source="product.name", read_only=True)
     productPrice = serializers.IntegerField(source="product.sale_price", read_only=True)
-    variantLabel = serializers.CharField(source="variant_label", required=False)
+    variantSku = serializers.CharField(source="variant_sku", read_only=True)
+    variantLabel = serializers.CharField(source="variant_label", read_only=True)
 
     class Meta:
         model = DealComponent
-        fields = ["id", "productId", "productName", "productPrice", "quantity", "variantLabel"]
+        fields = ["id", "productId", "productName", "productPrice", "quantity", "variantSku", "variantLabel"]
+
 
 class DealSerializer(serializers.ModelSerializer):
     components = DealComponentSerializer(many=True, read_only=True)
@@ -131,32 +134,59 @@ class DealSerializer(serializers.ModelSerializer):
             "startDate", "endDate", "created_at", "components", "components_data",
         ]
 
+    def _validated_components(self, components_data, company):
+        validated = []
+        for index, component in enumerate(components_data):
+            product_id = component.get("productId") or component.get("product_id")
+            try:
+                product_id = serializers.UUIDField().run_validation(product_id)
+                product = Product.objects.get(id=product_id, company=company)
+            except (Product.DoesNotExist, DjangoValidationError, serializers.ValidationError, ValueError, TypeError):
+                raise serializers.ValidationError({"components_data": {index: "Select a valid product belonging to this company."}})
+
+            try:
+                quantity = int(component.get("quantity", 1))
+            except (TypeError, ValueError):
+                quantity = 0
+            if quantity < 1:
+                raise serializers.ValidationError({"components_data": {index: "Quantity must be at least 1."}})
+
+            variant_sku = str(component.get("variantSku") or component.get("variant_sku") or "").strip()
+            variant_label = ""
+            if product.has_variants:
+                selected_variant = next((variant for variant in (product.variants or []) if variant.get("sku") == variant_sku), None)
+                if selected_variant is None:
+                    raise serializers.ValidationError({"components_data": {index: f"Select a valid measurement for {product.name}."}})
+                variant_label = str(selected_variant.get("label") or "")
+            elif variant_sku:
+                raise serializers.ValidationError({"components_data": {index: f"{product.name} does not have measurements."}})
+
+            validated.append({"product": product, "quantity": quantity, "variant_sku": variant_sku, "variant_label": variant_label})
+        if not validated:
+            raise serializers.ValidationError({"components_data": "Add at least one deal component."})
+        return validated
+
+    @transaction.atomic
     def create(self, validated_data):
         components_data = validated_data.pop("components_data", [])
-        validated_data["company"] = self.context["request"].user.company
-        deal = Deal.objects.create(**validated_data)
-        for comp in components_data:
-            DealComponent.objects.create(
-                deal=deal,
-                product_id=comp.get("productId"),
-                quantity=comp.get("quantity", 1),
-                variant_label=comp.get("variantLabel", ""),
-            )
+        company = self.context["request"].user.company
+        components = self._validated_components(components_data, company)
+        deal = Deal.objects.create(company=company, **validated_data)
+        for component in components:
+            DealComponent.objects.create(deal=deal, **component)
         return deal
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         components_data = validated_data.pop("components_data", None)
+        components = None
+        if components_data is not None:
+            components = self._validated_components(components_data, instance.company)
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        
-        if components_data is not None:
+        if components is not None:
             instance.components.all().delete()
-            for comp in components_data:
-                DealComponent.objects.create(
-                    deal=instance,
-                    product_id=comp.get("productId"),
-                    quantity=comp.get("quantity", 1),
-                    variant_label=comp.get("variantLabel", ""),
-                )
+            for component in components:
+                DealComponent.objects.create(deal=instance, **component)
         return instance

@@ -47,6 +47,26 @@ class SaleReturnSerializer(serializers.ModelSerializer):
         fields = "__all__"
 
 class OrderItemSerializer(serializers.ModelSerializer):
+    dealComponents = serializers.SerializerMethodField()
+
+    def get_dealComponents(self, obj):
+        if not obj.deal_id or obj.is_component:
+            return []
+        result = []
+        for component in obj.components.filter(is_component=True, is_removed=False):
+            variant_label = ""
+            if component.product_id and component.product.has_variants:
+                variant = next((item for item in (component.product.variants or []) if item.get("sku") == component.sku), None)
+                variant_label = str((variant or {}).get("label") or "")
+            result.append({
+                "productId": str(component.product_id) if component.product_id else None,
+                "name": component.product.name if component.product_id else component.name,
+                "sku": component.sku,
+                "quantity": component.quantity,
+                "variantLabel": variant_label,
+            })
+        return result
+
     productId = serializers.UUIDField(source="product.id", allow_null=True, required=False)
     dealId = serializers.UUIDField(source="deal.id", allow_null=True, required=False)
     parentId = serializers.UUIDField(source="parent_item.id", allow_null=True, required=False)
@@ -57,7 +77,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
     taxAmount = serializers.IntegerField(source="tax_amount")
     class Meta:
         model = OrderItem
-        fields = ["id", "productId", "dealId", "parentId", "isComponent", "isRemoved", "name", "sku", "unitPrice", "quantity", "discount", "taxRate", "taxAmount", "total", "modifiers", "note"]
+        fields = ["id", "productId", "dealId", "parentId", "isComponent", "isRemoved", "name", "sku", "unitPrice", "quantity", "discount", "taxRate", "taxAmount", "total", "modifiers", "note", "dealComponents"]
 
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)

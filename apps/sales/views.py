@@ -9,7 +9,6 @@ from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from apps.catalog.models import Product, Deal
 from apps.parties.models import Customer
-from django.utils import timezone
 from apps.ops.models import CompanySettings
 from apps.inventory.models import StockMovement
 from .models import (
@@ -136,7 +135,8 @@ def _create_order_item(order, item_data, company):
             product = Product.objects.select_for_update().get(id=comp.product_id, company=company)
             OrderItem.objects.create(
                 order=order, product=product, deal=deal, parent_item=parent,
-                name=product.name, sku=product.sku,
+                name=f"{product.name} ({comp.variant_label})" if comp.variant_label else product.name,
+                sku=comp.variant_sku or product.sku,
                 unit_price=0, quantity=comp.quantity * qty,
                 discount=0, tax_rate=float(product.tax_rate), tax_amount=0,
                 total=0, is_component=True,
@@ -227,6 +227,7 @@ class SaleViewSet(viewsets.ModelViewSet):
         counter_id = data.get("counterId") or request.headers.get("X-POS-Counter-ID")
         if counter_id:
             from apps.ops.models import POSCounter, CashierAssignment
+            from django.utils import timezone
             from django.db.models import Q
             counter = POSCounter.objects.filter(id=counter_id, company=request.user.company, status="active", location__is_active=True).first()
             if counter is None:
@@ -292,6 +293,14 @@ class SaleViewSet(viewsets.ModelViewSet):
                         unit_price=unit_price, quantity=quantity, discount=discount,
                         tax_rate=tax_rate, tax_amount=tax_amount, total=net + tax_amount,
                     )
+                    if deal_id and linked_order is None:
+                        for component in deal.components.select_related("product").all():
+                            component_product = Product.objects.select_for_update().get(id=component.product_id, company=request.user.company)
+                            _deduct_stock(
+                                request.user.company, component_product, component.quantity * quantity,
+                                sale.invoice_no, request.user.full_name,
+                                component.variant_sku or component_product.sku,
+                            )
                 subtotal += gross
                 line_discount += discount
                 tax_total += tax_amount
