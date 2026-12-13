@@ -147,6 +147,9 @@ class RegisterSessionSerializer(serializers.ModelSerializer):
     cashSales = serializers.IntegerField(source="cash_sales", read_only=True)
     cardSales = serializers.IntegerField(source="card_sales", read_only=True)
     cashRefunds = serializers.IntegerField(source="cash_refunds", read_only=True)
+    cashIn = serializers.IntegerField(source="cash_in", read_only=True)
+    cashOut = serializers.IntegerField(source="cash_out", read_only=True)
+    counterName = serializers.CharField(source="counter.name", read_only=True, allow_null=True)
     registerName = serializers.CharField(source="register_name")
     cashierName = serializers.CharField(source="cashier_name", required=False)
     openingCash = serializers.IntegerField(source="opening_cash")
@@ -155,5 +158,28 @@ class RegisterSessionSerializer(serializers.ModelSerializer):
     closedAt = serializers.DateTimeField(source="closed_at", read_only=True)
     class Meta:
         model = RegisterSession
-        fields = ["id", "registerName", "counterId", "cashierId", "cashierName", "openingCash", "cashSales", "cardSales", "cashRefunds", "expenses", "countedCash", "status", "openedAt", "closedAt", "note"]
+        fields = ["id", "registerName", "counterId", "cashierId", "cashierName", "openingCash", "cashSales", "cardSales", "cashRefunds", "expenses", "cashIn", "cashOut", "counterName", "countedCash", "status", "openedAt", "closedAt", "note"]
         read_only_fields = ["id", "cashSales", "cardSales", "cashRefunds", "expenses", "status", "openedAt", "closedAt"]
+
+
+
+class RegisterCashMovementSerializer(serializers.ModelSerializer):
+    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+    createdBy = serializers.CharField(source="created_by.full_name", read_only=True, allow_null=True)
+
+    class Meta:
+        from .models import RegisterCashMovement
+        model = RegisterCashMovement
+        fields = ["id", "direction", "amount", "reason", "note", "createdAt", "createdBy"]
+        read_only_fields = ["id", "createdAt", "createdBy"]
+
+
+class RegisterHandoverSerializer(serializers.ModelSerializer):
+    fromCashier = serializers.CharField(source="from_cashier.full_name", read_only=True, allow_null=True)
+    toCashier = serializers.CharField(source="to_cashier.full_name", read_only=True, allow_null=True)
+    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+
+    class Meta:
+        from .models import RegisterHandover
+        model = RegisterHandover
+        fields = ["id", "fromCashier", "toCashier", "note", "createdAt"]

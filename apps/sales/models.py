@@ -32,6 +32,7 @@ class SaleLine(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name="lines")
     product = models.ForeignKey("catalog.Product", on_delete=models.SET_NULL, null=True, blank=True)
+    deal = models.ForeignKey("catalog.Deal", on_delete=models.SET_NULL, null=True, blank=True)
     name = models.CharField(max_length=200)
     sku = models.CharField(max_length=64)
     unit_price = models.BigIntegerField()

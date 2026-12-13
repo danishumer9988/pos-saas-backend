@@ -289,7 +289,8 @@ class SaleViewSet(viewsets.ModelViewSet):
                     tax_rate = float(line.get("taxRate") or 0)
                     tax_amount = _round_half_up(net * tax_rate / 100)
                     SaleLine.objects.create(
-                        sale=sale, product=None, name=line.get("name") or "Deal", sku=line.get("sku") or "",
+                        sale=sale, product=None, deal=deal if deal_id else None,
+                        name=line.get("name") or (deal.name if deal_id else "Deal"), sku=line.get("sku") or "",
                         unit_price=unit_price, quantity=quantity, discount=discount,
                         tax_rate=tax_rate, tax_amount=tax_amount, total=net + tax_amount,
                     )
@@ -440,9 +441,13 @@ class OrderViewSet(viewsets.ModelViewSet):
                     _create_order_item(order, item_data, request.user.company)
                 billable_items = order.items.filter(is_removed=False, is_component=False)
                 order.subtotal = sum(item.unit_price * item.quantity for item in billable_items)
-                order.discount = sum(item.discount for item in billable_items)
+                order_level_discount = int(data.get("discount", 0) or 0)
+                line_discounts = sum(item.discount for item in billable_items)
+                order.discount = line_discounts + order_level_discount
                 order.tax = sum(item.tax_amount for item in billable_items)
-                order.total = sum(item.total for item in billable_items)
+                order.total = sum(item.total for item in billable_items) - order_level_discount
+                if order_level_discount < 0 or order.total < 0:
+                    raise ValidationError({"discount": "Order discount cannot exceed the remaining subtotal."})
                 for order_item in order.items.filter(is_removed=False):
                     if order_item.product:
                         _deduct_stock(request.user.company, order_item.product, order_item.quantity, order.order_no, request.user.full_name, order_item.sku)
