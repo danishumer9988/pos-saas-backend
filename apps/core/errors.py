@@ -30,8 +30,13 @@ def exception_handler(exc: Exception, context: Any) -> Response | None:
     data = response.data
 
     if isinstance(data, dict) and "detail" in data:
+        detail = data["detail"]
+        if isinstance(detail, list):
+            detail = str(detail[0]) if detail else "Request failed."
+        else:
+            detail = str(detail)
         return Response(
-            {"detail": str(data["detail"]), "field_errors": {}},
+            {"detail": detail, "field_errors": {}},
             status=response.status_code,
         )
 
