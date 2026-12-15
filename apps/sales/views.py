@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 from apps.catalog.models import Product, Deal
 from apps.parties.models import Customer
-from apps.ops.models import CompanySettings, RegisterSession
+from apps.ops.models import CompanySettings
 from apps.inventory.models import StockMovement
 from .models import (
     Payment, Sale, SaleLine, SaleReturn, ReturnLine,
@@ -225,11 +225,8 @@ class SaleViewSet(viewsets.ModelViewSet):
         # until the POS client has completed device/counter selection.
         counter = None
         counter_id = data.get("counterId") or request.headers.get("X-POS-Counter-ID")
-        from apps.ops.models import POSCounter, CashierAssignment
-        if not counter_id and POSCounter.objects.filter(company=request.user.company, status="active", location__is_active=True).exists():
-            raise ValidationError({"register": "Select your assigned POS counter and open its register before completing a sale."})
         if counter_id:
-            
+            from apps.ops.models import POSCounter, CashierAssignment
             from django.utils import timezone
             from django.db.models import Q
             counter = POSCounter.objects.filter(id=counter_id, company=request.user.company, status="active", location__is_active=True).first()
@@ -240,15 +237,6 @@ class SaleViewSet(viewsets.ModelViewSet):
                 return Response({"detail": "You are not authorized to use this POS counter."}, status=403)
 
         with transaction.atomic():
-            register_session = None
-            if counter is not None:
-                register_session = RegisterSession.objects.select_for_update().filter(
-                    company=request.user.company, counter=counter, status="open",
-                ).first()
-                if register_session is None:
-                    raise ValidationError({"register": "Open the cash register for this POS counter before completing a sale."})
-                if register_session.cashier_id != request.user.id:
-                    raise ValidationError({"register": "This register is currently assigned to another cashier. Complete a cashier handover before selling."})
             subtotal = 0
             line_discount = 0
             tax_total = 0
@@ -301,8 +289,7 @@ class SaleViewSet(viewsets.ModelViewSet):
                     tax_rate = float(line.get("taxRate") or 0)
                     tax_amount = _round_half_up(net * tax_rate / 100)
                     SaleLine.objects.create(
-                        sale=sale, product=None, deal=deal if deal_id else None,
-                        name=line.get("name") or (deal.name if deal_id else "Deal"), sku=line.get("sku") or "",
+                        sale=sale, product=None, name=line.get("name") or "Deal", sku=line.get("sku") or "",
                         unit_price=unit_price, quantity=quantity, discount=discount,
                         tax_rate=tax_rate, tax_amount=tax_amount, total=net + tax_amount,
                     )
@@ -377,15 +364,6 @@ class SaleViewSet(viewsets.ModelViewSet):
             else:
                 sale.status = "credit"
             sale.save()
-            if register_session is not None:
-                cash_total = sum(int(p.get("amount") or 0) for p in payments_in if str(p.get("method") or "").lower() == "cash")
-                non_cash_total = sum(
-                    int(p.get("amount") or 0) for p in payments_in
-                    if str(p.get("method") or "").lower() not in ("cash", "credit")
-                )
-                register_session.cash_sales += cash_total
-                register_session.card_sales += non_cash_total
-                register_session.save(update_fields=["cash_sales", "card_sales"])
             if linked_order is not None:
                 linked_order.status = "completed"
                 linked_order.save(update_fields=["status", "updated_at"])
@@ -417,11 +395,8 @@ class OrderViewSet(viewsets.ModelViewSet):
             return Response({"detail": "This company is not yet verified or its subscription is not active. Contact the platform administrator."}, status=403)
         counter = None
         counter_id = data.get("counterId") or request.headers.get("X-POS-Counter-ID")
-        from apps.ops.models import POSCounter, CashierAssignment
-        if not counter_id and POSCounter.objects.filter(company=request.user.company, status="active", location__is_active=True).exists():
-            raise ValidationError({"register": "Select your assigned POS counter and open its register before completing a sale."})
         if counter_id:
-            
+            from apps.ops.models import POSCounter, CashierAssignment
             from django.utils import timezone
             from django.db.models import Q
             counter = POSCounter.objects.filter(id=counter_id, company=request.user.company, status="active", location__is_active=True).first()
@@ -465,13 +440,9 @@ class OrderViewSet(viewsets.ModelViewSet):
                     _create_order_item(order, item_data, request.user.company)
                 billable_items = order.items.filter(is_removed=False, is_component=False)
                 order.subtotal = sum(item.unit_price * item.quantity for item in billable_items)
-                order_level_discount = int(data.get("discount", 0) or 0)
-                line_discounts = sum(item.discount for item in billable_items)
-                order.discount = line_discounts + order_level_discount
+                order.discount = sum(item.discount for item in billable_items)
                 order.tax = sum(item.tax_amount for item in billable_items)
-                order.total = sum(item.total for item in billable_items) - order_level_discount
-                if order_level_discount < 0 or order.total < 0:
-                    raise ValidationError({"discount": "Order discount cannot exceed the remaining subtotal."})
+                order.total = sum(item.total for item in billable_items)
                 for order_item in order.items.filter(is_removed=False):
                     if order_item.product:
                         _deduct_stock(request.user.company, order_item.product, order_item.quantity, order.order_no, request.user.full_name, order_item.sku)

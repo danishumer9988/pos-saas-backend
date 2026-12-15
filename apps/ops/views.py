@@ -10,8 +10,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from .defaults import empty_settings
-from .models import CompanySettings, Floor, Table, Notification, Purchase, Expense, RegisterSession, RegisterCashMovement, RegisterHandover, POSCounter, CashierAssignment, AuditEvent
-from .serializers import FloorSerializer, TableSerializer, NotificationSerializer, PurchaseSerializer, ExpenseSerializer, RegisterSessionSerializer, RegisterCashMovementSerializer, RegisterHandoverSerializer
+from .models import CompanySettings, Floor, Table, Notification, Purchase, Expense, RegisterSession
+from .serializers import FloorSerializer, TableSerializer, NotificationSerializer, PurchaseSerializer, ExpenseSerializer, RegisterSessionSerializer
 
 SECTIONS = (
     "business", "locale", "pos", "receipt", "tax",
@@ -134,189 +134,60 @@ class ExpenseViewSet(CompanyOwnedViewSet):
         if search: qs = qs.filter(description__icontains=search)
         return qs
     def perform_create(self, serializer):
-        with transaction.atomic():
-            expense = serializer.save()
-            if str(expense.payment_method or "").lower() == "cash":
-                sessions = RegisterSession.objects.select_for_update().filter(
-                    company=self.request.user.company, cashier=self.request.user, status="open",
-                )
-                counter_id = self.request.headers.get("X-POS-Counter-ID")
-                if counter_id:
-                    sessions = sessions.filter(counter_id=counter_id)
-                if sessions.count() == 1:
-                    session = sessions.first()
-                    session.expenses += expense.amount
-                    session.save(update_fields=["expenses"])
-                    AuditEvent.objects.create(
-                        company=self.request.user.company, actor=self.request.user,
-                        action="register.cash_expense", entity_type="Expense",
-                        entity_id=str(expense.id),
-                        summary=f"Recorded cash expense {expense.amount} against {session.register_name}",
-                        metadata={"registerSessionId": str(session.id), "reference": expense.reference},
-                    )
+        serializer.save()
 
 class RegisterViewSet(CompanyOwnedViewSet):
     permission_module = "register"
     queryset = RegisterSession.objects.all().order_by("-opened_at")
     serializer_class = RegisterSessionSerializer
-
     def get_queryset(self):
-        qs = super().get_queryset().select_related("counter", "cashier")
-        counter_id = self.request.query_params.get("counterId") or self.request.headers.get("X-POS-Counter-ID")
-        if counter_id:
-            qs = qs.filter(counter_id=counter_id)
-        if self.action == "current":
-            qs = qs.filter(status="open")
+        qs = super().get_queryset()
+        if self.action == "current": return qs.filter(status="open")
         return qs
-
-    @staticmethod
-    def _manager(user):
-        return user.is_superuser or user.role in ("owner", "admin", "manager")
-
-    def _active_assignment(self, user, counter):
-        from django.db.models import Q
-        now = timezone.now()
-        return CashierAssignment.objects.filter(
-            company=user.company, cashier=user, counter=counter,
-            is_active=True, starts_at__lte=now,
-        ).filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now)).exists()
-
     def create(self, request, *args, **kwargs):
-        counter_id = request.data.get("counterId") or request.headers.get("X-POS-Counter-ID")
-        if not counter_id:
-            return Response({"detail": "Select an assigned POS counter before opening a register."}, status=400)
-        counter = POSCounter.objects.filter(
-            id=counter_id, company=request.user.company, status="active",
-            location__is_active=True,
-        ).first()
-        if not counter:
-            return Response({"detail": "Invalid or inactive POS counter."}, status=400)
-        if not self._active_assignment(request.user, counter) and not self._manager(request.user):
-            return Response({"detail": "You are not assigned to this POS counter."}, status=403)
-        with transaction.atomic():
-            if RegisterSession.objects.select_for_update().filter(company=request.user.company, counter=counter, status="open").exists():
-                return Response({"detail": "This POS counter already has an open register session. Close it or complete a cashier handover first."}, status=409)
-            try:
-                opening_cash = int(request.data.get("openingCash", 0))
-            except (TypeError, ValueError):
-                return Response({"detail": "Opening cash must be a valid whole amount."}, status=400)
-            if opening_cash < 0:
-                return Response({"detail": "Opening cash cannot be negative."}, status=400)
-            session = RegisterSession.objects.create(
-                company=request.user.company, counter=counter, cashier=request.user,
-                cashier_name=request.user.full_name, register_name=counter.name,
-                opening_cash=opening_cash,
-                note=str(request.data.get("note") or ""),
-            )
+        company = request.user.company
+        name = request.data.get("registerName", "").strip()
+        if not name:
+            return Response({"detail": "Register name is required."}, status=400)
+        if RegisterSession.objects.filter(company=company, register_name=name, status="open").exists():
+            return Response({"detail": "This register already has an open session."}, status=409)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        cashier_id = serializer.validated_data.get("cashier_id")
+        from apps.accounts.models import User
+        cashier = User.objects.filter(id=cashier_id, company=company).first() if cashier_id else request.user
+        if not cashier:
+            return Response({"detail": "Cashier does not belong to this company."}, status=400)
+        counter_id = serializer.validated_data.get("counter_id")
+        counter = None
+        if counter_id:
+            from .models import POSCounter, CashierAssignment
+            from django.db.models import Q
+            counter = POSCounter.objects.filter(id=counter_id, company=company, status="active", location__is_active=True).first()
+            if not counter:
+                return Response({"detail": "Invalid or inactive POS counter."}, status=400)
+            allowed = CashierAssignment.objects.filter(company=company, cashier=cashier, counter=counter, is_active=True).filter(Q(ends_at__isnull=True) | Q(ends_at__gt=timezone.now())).exists()
+            if not allowed and request.user.role not in ("owner", "admin", "manager") and not request.user.is_superuser:
+                return Response({"detail": "Cashier is not assigned to this counter."}, status=403)
+        serializer.validated_data.pop("cashier_id", None)
+        session = serializer.save(company=company, counter=counter, cashier=cashier, cashier_name=request.data.get("cashierName") or cashier.full_name)
         return Response(self.get_serializer(session).data, status=201)
-
     @action(detail=False, methods=["get"], url_path="current")
     def current(self, request):
-        qs = self.get_queryset().filter(status="open")
-        if not (request.query_params.get("counterId") or request.headers.get("X-POS-Counter-ID")):
-            qs = qs.filter(cashier=request.user)
-        session = qs.first()
-        if not session:
-            return Response(None)
+        session = self.get_queryset().filter(status="open").first()
+        if not session: return Response(None)
         return Response(self.get_serializer(session).data)
-
-    @action(detail=True, methods=["get", "post"], url_path="cash-movements")
-    def cash_movements(self, request, pk=None):
-        session = self.get_object()
-        if request.method == "GET":
-            return Response(RegisterCashMovementSerializer(session.cash_movements.select_related("created_by"), many=True).data)
-        if session.status != "open":
-            return Response({"detail": "Cash movements can only be recorded on an open register."}, status=409)
-        if session.cashier_id != request.user.id and not self._manager(request.user):
-            return Response({"detail": "Only the active cashier or a manager can record cash movements."}, status=403)
-        serializer = RegisterCashMovementSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        amount = serializer.validated_data["amount"]
-        reason = serializer.validated_data["reason"].strip()
-        if amount <= 0:
-            return Response({"detail": "Amount must be greater than zero."}, status=400)
-        if not reason:
-            return Response({"detail": "A reason is required for every cash movement."}, status=400)
-        with transaction.atomic():
-            session = RegisterSession.objects.select_for_update().get(pk=session.pk, company=request.user.company)
-            if session.status != "open":
-                return Response({"detail": "This register is already closed."}, status=409)
-            movement = serializer.save(company=request.user.company, session=session, created_by=request.user)
-            field = "cash_in" if movement.direction == "in" else "cash_out"
-            setattr(session, field, getattr(session, field) + amount)
-            session.save(update_fields=[field])
-            AuditEvent.objects.create(
-                company=request.user.company, actor=request.user,
-                action=f"register.cash_{movement.direction}", entity_type="RegisterSession",
-                entity_id=str(session.id),
-                summary=f"Recorded {movement.direction} of {movement.amount} on {session.register_name}",
-                metadata={"movementId": str(movement.id), "reason": movement.reason},
-            )
-        return Response(RegisterCashMovementSerializer(movement).data, status=201)
-
-    @action(detail=True, methods=["post"], url_path="handover")
-    def handover(self, request, pk=None):
-        from apps.accounts.models import User
-        session = self.get_object()
-        if session.status != "open":
-            return Response({"detail": "Only an open register can be handed over."}, status=409)
-        if not self._manager(request.user):
-            return Response({"detail": "Only an owner, admin or authorized manager can hand over a register."}, status=403)
-        cashier_id = request.data.get("cashierId")
-        cashier = User.objects.filter(id=cashier_id, company=request.user.company, is_active=True).first()
-        if not cashier:
-            return Response({"detail": "Select an active cashier from this company."}, status=400)
-        if cashier.id == session.cashier_id:
-            return Response({"detail": "The selected cashier is already responsible for this register."}, status=400)
-        if not self._active_assignment(cashier, session.counter):
-            return Response({"detail": "Assign the new cashier to this POS counter before handing over the register."}, status=403)
-        with transaction.atomic():
-            session = RegisterSession.objects.select_for_update().get(pk=session.pk, company=request.user.company, status="open")
-            handover = RegisterHandover.objects.create(
-                company=request.user.company, session=session,
-                from_cashier=session.cashier, to_cashier=cashier,
-                note=str(request.data.get("note") or ""),
-            )
-            session.cashier = cashier
-            session.cashier_name = cashier.full_name
-            session.save(update_fields=["cashier", "cashier_name"])
-            AuditEvent.objects.create(
-                company=request.user.company, actor=request.user,
-                action="register.cashier_handover", entity_type="RegisterSession",
-                entity_id=str(session.id),
-                summary=f"Handed over {session.register_name} to {cashier.full_name}",
-                metadata={"fromCashierId": str(handover.from_cashier_id), "toCashierId": str(cashier.id)},
-            )
-        return Response({
-            "session": self.get_serializer(session).data,
-            "handover": RegisterHandoverSerializer(handover).data,
-        }, status=200)
-
-    @action(detail=True, methods=["get"], url_path="handovers")
-    def handovers(self, request, pk=None):
-        session = self.get_object()
-        return Response(RegisterHandoverSerializer(session.handovers.select_related("from_cashier", "to_cashier"), many=True).data)
-
     @action(detail=True, methods=["post"], url_path="close")
     def close(self, request, pk=None):
-        with transaction.atomic():
-            session = RegisterSession.objects.select_for_update().filter(pk=pk, company=request.user.company).first()
-            if not session:
-                return Response({"detail": "Register session not found."}, status=404)
-            if session.status != "open":
-                return Response({"detail": "Register session is already closed."}, status=409)
-            if session.cashier_id != request.user.id and not self._manager(request.user):
-                return Response({"detail": "Only the active cashier or a manager can close this register."}, status=403)
-            counted = request.data.get("countedCash")
-            try:
-                counted = int(counted)
-            except (TypeError, ValueError):
-                return Response({"detail": "Counted cash must be a valid whole amount."}, status=400)
-            if counted < 0:
-                return Response({"detail": "Counted cash cannot be negative."}, status=400)
-            session.counted_cash = counted
-            session.note = request.data.get("note", session.note)
-            session.status = "closed"
-            session.closed_at = timezone.now()
-            session.save(update_fields=["counted_cash", "note", "status", "closed_at"])
+        session = self.get_object()
+        if session.status != "open": return Response({"detail": "Register session is already closed."}, status=409)
+        counted = request.data.get("countedCash")
+        if counted is None: return Response({"detail": "Counted cash is required."}, status=400)
+        try: counted = int(counted)
+        except (TypeError, ValueError): return Response({"detail": "Counted cash must be a whole number."}, status=400)
+        session.counted_cash = counted
+        session.note = request.data.get("note", "")
+        session.status = "closed"
+        session.closed_at = timezone.now()
+        session.save(update_fields=["counted_cash", "note", "status", "closed_at"])
         return Response(self.get_serializer(session).data)

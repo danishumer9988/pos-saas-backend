@@ -11,13 +11,12 @@ class PaymentSerializer(serializers.ModelSerializer):
 
 class SaleLineSerializer(serializers.ModelSerializer):
     productId = serializers.UUIDField(source="product.id", allow_null=True, required=False)
-    dealId = serializers.UUIDField(source="deal.id", allow_null=True, required=False)
     unitPrice = serializers.IntegerField(source="unit_price")
     taxRate = serializers.DecimalField(source="tax_rate", max_digits=5, decimal_places=2)
     taxAmount = serializers.IntegerField(source="tax_amount")
     class Meta:
         model = SaleLine
-        fields = ["id", "productId", "dealId", "name", "sku", "unitPrice", "quantity", "discount", "taxRate", "taxAmount", "total"]
+        fields = ["id", "productId", "name", "sku", "unitPrice", "quantity", "discount", "taxRate", "taxAmount", "total"]
 
 class SaleSerializer(serializers.ModelSerializer):
     lines = SaleLineSerializer(many=True, read_only=True)

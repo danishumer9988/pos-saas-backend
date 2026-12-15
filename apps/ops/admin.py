@@ -30,7 +30,3 @@ class BackupSnapshotAdmin(admin.ModelAdmin):
     readonly_fields = tuple(field.name for field in BackupSnapshot._meta.fields)
     def has_add_permission(self, request): return False
     def has_change_permission(self, request, obj=None): return False
-
-from .models import RegisterCashMovement, RegisterHandover
-admin.site.register(RegisterCashMovement)
-admin.site.register(RegisterHandover)

@@ -62,22 +62,11 @@ class RegisterSession(models.Model):
     card_sales = models.BigIntegerField(default=0)
     cash_refunds = models.BigIntegerField(default=0)
     expenses = models.BigIntegerField(default=0)
-    cash_in = models.BigIntegerField(default=0)
-    cash_out = models.BigIntegerField(default=0)
     counted_cash = models.BigIntegerField(null=True, blank=True)
     status = models.CharField(max_length=16, default="open")
     opened_at = models.DateTimeField(auto_now_add=True)
     closed_at = models.DateTimeField(null=True, blank=True)
     note = models.TextField(blank=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["company", "counter"],
-                condition=models.Q(status="open", counter__isnull=False),
-                name="uniq_open_register_per_counter",
-            )
-        ]
 
 class Purchase(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -210,36 +199,6 @@ class BackupSnapshot(models.Model):
     label = models.CharField(max_length=120, blank=True)
     payload = models.JSONField(default=dict)
     record_counts = models.JSONField(default=dict)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-created_at"]
-
-
-
-class RegisterCashMovement(models.Model):
-    DIRECTIONS = [("in", "Cash in"), ("out", "Cash out")]
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="register_cash_movements")
-    session = models.ForeignKey(RegisterSession, on_delete=models.CASCADE, related_name="cash_movements")
-    direction = models.CharField(max_length=8, choices=DIRECTIONS)
-    amount = models.BigIntegerField()
-    reason = models.CharField(max_length=200)
-    note = models.TextField(blank=True)
-    created_by = models.ForeignKey("accounts.User", on_delete=models.SET_NULL, null=True, related_name="register_cash_movements")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["-created_at"]
-
-
-class RegisterHandover(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="register_handovers")
-    session = models.ForeignKey(RegisterSession, on_delete=models.CASCADE, related_name="handovers")
-    from_cashier = models.ForeignKey("accounts.User", on_delete=models.SET_NULL, null=True, related_name="register_handovers_from")
-    to_cashier = models.ForeignKey("accounts.User", on_delete=models.SET_NULL, null=True, related_name="register_handovers_to")
-    note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

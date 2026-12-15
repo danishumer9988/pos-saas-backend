@@ -37,11 +37,7 @@ class POSCounterViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = None
     def get_queryset(self):
-        qs = POSCounter.objects.filter(company=self.request.user.company, location__is_active=True).select_related("location").prefetch_related("cashier_assignments", "devices")
-        if not can_manage(self.request.user):
-            now = timezone.now()
-            qs = qs.filter(cashier_assignments__cashier=self.request.user, cashier_assignments__is_active=True, cashier_assignments__starts_at__lte=now).filter(models.Q(cashier_assignments__ends_at__isnull=True) | models.Q(cashier_assignments__ends_at__gt=now)).distinct()
-        return qs
+        return POSCounter.objects.filter(company=self.request.user.company, location__is_active=True).select_related("location").prefetch_related("cashier_assignments", "devices")
     def create(self, request, *args, **kwargs):
         if not can_manage(request.user): return Response({"detail":"Only an owner, admin or authorized manager can add counters."}, status=403)
         return super().create(request,*args,**kwargs)
