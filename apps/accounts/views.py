@@ -139,15 +139,14 @@ class RefreshView(APIView):
             return _invalid_refresh_response()
 
         if not user.is_active:
-            response = _invalid_refresh_response("This account has been deactivated.")
-            return response
+            return _invalid_refresh_response("This account has been deactivated.")
 
         remember = bool(refresh.get("remember", False))
 
-        # Rotate: retire the presented token before issuing a new pair so it
-        # cannot be replayed. Safe no-op when token_blacklist app is absent.
-        blacklist_refresh(refresh)
-
+        # Do NOT blacklist the presented token here. Parallel refresh calls
+        # (e.g. app boot + a 401 retry) could otherwise race: one call
+        # blacklists the token, the next fails -> logout.
+        # Logout still blacklists, so revoked cookies cannot be replayed.
         user.last_active_at = timezone.now()
         user.save(update_fields=["last_active_at"])
 
