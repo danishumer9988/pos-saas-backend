@@ -1,7 +1,15 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .views import SettingsView, TableViewSet, FloorViewSet, NotificationViewSet, PurchaseViewSet, ExpenseViewSet, RegisterViewSet
+from .views import (
+    SettingsView, TableViewSet, FloorViewSet, NotificationViewSet,
+    PurchaseViewSet, ExpenseViewSet, RegisterViewSet,
+)
+from .reservation_views import ReservationViewSet, WaitingListViewSet
+from .counter_views import (
+    ShopLocationViewSet, POSCounterViewSet, CashierAssignmentViewSet,
+    ResolvePOSDeviceView, SelectPOSCounterView,
+)
 
 router = DefaultRouter()
 router.register("floors", FloorViewSet, basename="floors")
@@ -10,10 +18,14 @@ router.register("notifications", NotificationViewSet, basename="notifications")
 router.register("purchases", PurchaseViewSet, basename="purchases")
 router.register("expenses", ExpenseViewSet, basename="expenses")
 router.register("registers", RegisterViewSet, basename="registers")
-
-
-from .counter_views import ShopLocationViewSet, POSCounterViewSet, CashierAssignmentViewSet, ResolvePOSDeviceView, SelectPOSCounterView
 router.register("shop-locations", ShopLocationViewSet, basename="shop-locations")
 router.register("pos-counters", POSCounterViewSet, basename="pos-counters")
 router.register("cashier-assignments", CashierAssignmentViewSet, basename="cashier-assignments")
-urlpatterns = [path("settings/", SettingsView.as_view()), path("pos-device/resolve/", ResolvePOSDeviceView.as_view()), path("pos-counter/select/", SelectPOSCounterView.as_view())] + router.urls
+router.register("reservations", ReservationViewSet, basename="reservations")
+router.register("waitlist", WaitingListViewSet, basename="waitlist")
+
+urlpatterns = [
+    path("settings/", SettingsView.as_view()),
+    path("pos-device/resolve/", ResolvePOSDeviceView.as_view()),
+    path("pos-counter/select/", SelectPOSCounterView.as_view()),
+] + router.urls

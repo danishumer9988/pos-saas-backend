@@ -1,21 +1,30 @@
 from __future__ import annotations
-from apps.accounts.permissions import HasModulePermission
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.exceptions import ValidationError
+
+from apps.accounts.permissions import HasModulePermission
 from apps.catalog.models import Product, Deal
-from apps.parties.models import Customer
-from apps.ops.models import CompanySettings
 from apps.inventory.models import StockMovement
+from apps.ops.models import CompanySettings
+from apps.parties.models import Customer
+
 from .models import (
     Payment, Sale, SaleLine, SaleReturn, ReturnLine,
     Order, OrderItem, OrderStatusHistory, KitchenTicket, KitchenTicketItem,
 )
-from .serializers import SaleSerializer, SaleReturnSerializer, OrderSerializer, KitchenTicketSerializer
+from .serializers import (
+    SaleSerializer,
+    SaleReturnSerializer,
+    OrderSerializer,
+    KitchenTicketSerializer,
+)
+
 
 def next_invoice_no(company) -> str:
     with transaction.atomic():
@@ -32,6 +41,7 @@ def next_invoice_no(company) -> str:
         settings.save(update_fields=["data"])
     return f"{prefix}{counter:06d}"
 
+
 def next_order_no(company) -> str:
     import secrets
     while True:
@@ -39,8 +49,10 @@ def next_order_no(company) -> str:
         if not Order.objects.filter(company=company, order_no=candidate).exists():
             return candidate
 
+
 def _round_half_up(value: float) -> int:
     return int(value + 0.5) if value >= 0 else -int(-value + 0.5)
+
 
 def _validated_unit_price(product, item_data):
     raw_price = item_data.get("unitPrice")
@@ -58,6 +70,7 @@ def _validated_unit_price(product, item_data):
     if price != expected:
         raise ValidationError({"unitPrice": f"The current price for {product.name} is {expected}. Refresh the product and try again."})
     return price
+
 
 def _deduct_stock(company, product, qty, reference, user_name, variant_sku=None):
     if product is None or product.is_ongoing:
@@ -88,6 +101,7 @@ def _deduct_stock(company, product, qty, reference, user_name, variant_sku=None)
         reference=reference, user_name=user_name,
     )
 
+
 def _restore_stock(company, product, qty, reference, user_name, reason="cancelled", variant_sku=None):
     if product is None or product.is_ongoing:
         return
@@ -110,6 +124,7 @@ def _restore_stock(company, product, qty, reference, user_name, reason="cancelle
         reference=reference, user_name=user_name,
         note=f"Order {reason}",
     )
+
 
 def _create_order_item(order, item_data, company):
     deal_id = item_data.get("dealId")
@@ -169,13 +184,14 @@ def _create_order_item(order, item_data, company):
             is_component=False,
         )
 
+
 def _create_kitchen_ticket(order, ticket_type, user_name):
     existing = KitchenTicket.objects.filter(order=order).count()
     ticket_no = f"KT-{order.order_no}-{existing + 1:02d}"
     ticket = KitchenTicket.objects.create(
         company=order.company, order=order, ticket_no=ticket_no,
         ticket_type=ticket_type, status='new', created_by=user_name,
-            )
+    )
     for item in order.items.filter(is_removed=False):
         KitchenTicketItem.objects.create(
             ticket=ticket, order_item=item,
@@ -183,6 +199,7 @@ def _create_kitchen_ticket(order, ticket_type, user_name):
             modifiers=item.modifiers, note=item.note,
         )
     return ticket
+
 
 class SaleViewSet(viewsets.ModelViewSet):
     permission_module = "sales"
@@ -227,7 +244,6 @@ class SaleViewSet(viewsets.ModelViewSet):
         counter_id = data.get("counterId") or request.headers.get("X-POS-Counter-ID")
         if counter_id:
             from apps.ops.models import POSCounter, CashierAssignment
-            from django.utils import timezone
             from django.db.models import Q
             counter = POSCounter.objects.filter(id=counter_id, company=request.user.company, status="active", location__is_active=True).first()
             if counter is None:
@@ -370,14 +386,17 @@ class SaleViewSet(viewsets.ModelViewSet):
                 OrderStatusHistory.objects.create(order=linked_order, status="completed", changed_by=request.user.full_name, note=f"Checked out as {sale.invoice_no}")
         return Response(SaleSerializer(sale).data, status=201)
 
+
 class ReturnViewSet(viewsets.ModelViewSet):
     permission_module = "sales"
     permission_classes = [IsAuthenticated, HasModulePermission]
     serializer_class = SaleReturnSerializer
     http_method_names = ["get", "head", "options"]
     # Writes stay disabled until per-line refund and stock reconciliation is complete.
+
     def get_queryset(self):
         return SaleReturn.objects.filter(company=self.request.user.company).order_by("-created_at")
+
 
 class OrderViewSet(viewsets.ModelViewSet):
     permission_module = "pos"
@@ -397,7 +416,6 @@ class OrderViewSet(viewsets.ModelViewSet):
         counter_id = data.get("counterId") or request.headers.get("X-POS-Counter-ID")
         if counter_id:
             from apps.ops.models import POSCounter, CashierAssignment
-            from django.utils import timezone
             from django.db.models import Q
             counter = POSCounter.objects.filter(id=counter_id, company=request.user.company, status="active", location__is_active=True).first()
             if counter is None:

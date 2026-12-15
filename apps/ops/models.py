@@ -5,6 +5,7 @@ import uuid
 from django.db import models
 from django.utils import timezone
 
+
 class Floor(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="floors")
@@ -16,6 +17,7 @@ class Floor(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
 
 class Table(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -34,9 +36,11 @@ class Table(models.Model):
     def __str__(self) -> str:
         return self.name
 
+
 class CompanySettings(models.Model):
     company = models.OneToOneField("accounts.Company", on_delete=models.CASCADE, related_name="settings")
     data = models.JSONField(default=dict)
+
 
 class Expense(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -49,6 +53,7 @@ class Expense(models.Model):
     description = models.TextField(blank=True)
     employee_name = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
 
 class RegisterSession(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -68,6 +73,7 @@ class RegisterSession(models.Model):
     closed_at = models.DateTimeField(null=True, blank=True)
     note = models.TextField(blank=True)
 
+
 class Purchase(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE)
@@ -84,6 +90,7 @@ class Purchase(models.Model):
     lines = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+
 class Notification(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE)
@@ -98,8 +105,8 @@ class Notification(models.Model):
 
     def __str__(self) -> str:
         return self.title
-# New location and checkout architecture. Inventory remains company/location shared;
-# counters are attribution and cashier-session boundaries, never stock silos.
+
+
 class ShopLocation(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="shop_locations")
@@ -149,7 +156,6 @@ class POSDevice(models.Model):
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="pos_devices")
     counter = models.ForeignKey(POSCounter, on_delete=models.CASCADE, related_name="devices")
     label = models.CharField(max_length=120)
-    # Store only a hash of a random device secret; a browser fingerprint alone is not authentication.
     secret_hash = models.CharField(max_length=128, unique=True)
     is_active = models.BooleanField(default=True)
     last_seen_at = models.DateTimeField(null=True, blank=True)
@@ -173,6 +179,7 @@ class CashierAssignment(models.Model):
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["company", "cashier", "is_active"])]
 
+
 class AuditEvent(models.Model):
     """Immutable, tenant-scoped business audit trail."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -188,7 +195,10 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["company", "created_at"], name="ops_auditev_company_8e8b0f_idx"), models.Index(fields=["company", "action"], name="ops_auditev_company_a73d77_idx")]
+        indexes = [
+            models.Index(fields=["company", "created_at"], name="ops_auditev_company_8e8b0f_idx"),
+            models.Index(fields=["company", "action"], name="ops_auditev_company_a73d77_idx"),
+        ]
 
 
 class BackupSnapshot(models.Model):
@@ -203,3 +213,63 @@ class BackupSnapshot(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class Reservation(models.Model):
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("confirmed", "Confirmed"),
+        ("seated", "Seated"),
+        ("completed", "Completed"),
+        ("cancelled", "Cancelled"),
+        ("no_show", "No Show"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="reservations")
+    customer_name = models.CharField(max_length=200)
+    customer_phone = models.CharField(max_length=32, blank=True)
+    party_size = models.PositiveIntegerField(default=2)
+    date = models.DateField()
+    time = models.TimeField()
+    duration_minutes = models.PositiveIntegerField(default=90)
+    table = models.ForeignKey(Table, on_delete=models.SET_NULL, null=True, blank=True, related_name="reservations")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="confirmed")
+    special_requests = models.TextField(blank=True)
+    created_by = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["date", "time", "-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.customer_name} — {self.date} {self.time}"
+
+
+class WaitingListEntry(models.Model):
+    STATUS_CHOICES = [
+        ("waiting", "Waiting"),
+        ("called", "Called"),
+        ("seated", "Seated"),
+        ("cancelled", "Cancelled"),
+        ("no_show", "No Show"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="waitlist_entries")
+    customer_name = models.CharField(max_length=200)
+    customer_phone = models.CharField(max_length=32, blank=True)
+    party_size = models.PositiveIntegerField(default=2)
+    quoted_wait_minutes = models.PositiveIntegerField(default=15)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="waiting")
+    table = models.ForeignKey(Table, on_delete=models.SET_NULL, null=True, blank=True, related_name="waitlist_entries")
+    notes = models.TextField(blank=True)
+    called_at = models.DateTimeField(null=True, blank=True)
+    seated_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.customer_name} ({self.party_size})"
