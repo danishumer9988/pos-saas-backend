@@ -6,12 +6,18 @@ from django.db import models
 
 
 class Category(models.Model):
+    STATION_CHOICES = [
+        ("kitchen", "Kitchen"),
+        ("direct", "Direct / Counter"),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="categories")
     name = models.CharField(max_length=120)
     unit_options = models.JSONField(default=list, blank=True)
     display_order = models.IntegerField(default=0)
     color = models.CharField(max_length=16, blank=True)
+    station = models.CharField(max_length=16, choices=STATION_CHOICES, default="kitchen")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -56,11 +62,11 @@ class Product(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="active")
     image_url = models.CharField(max_length=500, blank=True)
     description = models.TextField(blank=True)
-    
+
     is_ongoing = models.BooleanField(default=False)
     has_variants = models.BooleanField(default=False)
     variants = models.JSONField(default=list, blank=True)
-    
+
     display_order = models.IntegerField(default=0)
     color = models.CharField(max_length=16, blank=True)
 
@@ -73,6 +79,8 @@ class Product(models.Model):
 
     def __str__(self) -> str:
         return f"{self.sku} {self.name}"
+
+
 class Deal(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="deals")
@@ -90,6 +98,7 @@ class Deal(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
 
 class DealComponent(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

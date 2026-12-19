@@ -2,7 +2,8 @@ from django.db import transaction
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import F
 from rest_framework import serializers
-from .models import Brand, Category, Product
+from .models import Brand, Category, Product, Deal, DealComponent
+
 
 class CategorySerializer(serializers.ModelSerializer):
     display_order = serializers.IntegerField(min_value=0, required=False)
@@ -10,7 +11,7 @@ class CategorySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Category
-        fields = ["id", "name", "unit_options", "display_order", "color", "overwrite_display_order"]
+        fields = ["id", "name", "unit_options", "display_order", "color", "station", "overwrite_display_order"]
 
     @transaction.atomic
     def create(self, validated_data):
@@ -35,16 +36,19 @@ class CategorySerializer(serializers.ModelSerializer):
         instance.save()
         return instance
 
+
 class BrandSerializer(serializers.ModelSerializer):
     class Meta:
         model = Brand
         fields = ["id", "name"]
 
+
 class ProductSerializer(serializers.ModelSerializer):
     categoryName = serializers.CharField(source="category.name", read_only=True)
     categoryId = serializers.UUIDField(write_only=True, required=False)
     category_id = serializers.UUIDField(source="category.id", read_only=True)
-    
+    station = serializers.CharField(source="category.station", read_only=True)
+
     brandName = serializers.CharField(source="brand.name", read_only=True, default="")
     brandId = serializers.UUIDField(write_only=True, required=False, allow_null=True)
     display_order = serializers.IntegerField(min_value=0, required=False)
@@ -57,11 +61,12 @@ class ProductSerializer(serializers.ModelSerializer):
             "cost_price", "sale_price", "tax_rate",
             "stock", "reserved", "reorder_level", "status",
             "image_url", "description", "is_ongoing", "has_variants", "variants",
-            "categoryName", "categoryId", "category_id", "brandName", "brandId",
+            "categoryName", "categoryId", "category_id", "station",
+            "brandName", "brandId",
             "display_order", "color", "overwrite_display_order",
             "created_at", "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at", "station"]
 
     @transaction.atomic
     def create(self, validated_data):
@@ -106,7 +111,7 @@ class ProductSerializer(serializers.ModelSerializer):
             else:
                 validated_data["brand"] = Brand.objects.get(id=brand_id, company=instance.company)
         return super().update(instance, validated_data)
-from .models import Deal, DealComponent
+
 
 class DealComponentSerializer(serializers.ModelSerializer):
     productId = serializers.UUIDField(source="product.id", read_only=True)

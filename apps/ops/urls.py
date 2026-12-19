@@ -2,13 +2,22 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
-    SettingsView, TableViewSet, FloorViewSet, NotificationViewSet,
-    PurchaseViewSet, ExpenseViewSet, RegisterViewSet,
+    SettingsView,
+    TableViewSet,
+    FloorViewSet,
+    NotificationViewSet,
+    PurchaseViewSet,
+    ExpenseViewSet,
+    RegisterViewSet,
 )
 from .reservation_views import ReservationViewSet, WaitingListViewSet
+from .dine_in_views import DineInOverviewView, TableStatusView, MoveOrderTableView
 from .counter_views import (
-    ShopLocationViewSet, POSCounterViewSet, CashierAssignmentViewSet,
-    ResolvePOSDeviceView, SelectPOSCounterView,
+    ShopLocationViewSet,
+    POSCounterViewSet,
+    CashierAssignmentViewSet,
+    ResolvePOSDeviceView,
+    SelectPOSCounterView,
 )
 
 router = DefaultRouter()
@@ -28,4 +37,7 @@ urlpatterns = [
     path("settings/", SettingsView.as_view()),
     path("pos-device/resolve/", ResolvePOSDeviceView.as_view()),
     path("pos-counter/select/", SelectPOSCounterView.as_view()),
+    path("dine-in/", DineInOverviewView.as_view()),
+    path("dine-in/tables/<uuid:table_id>/status/", TableStatusView.as_view()),
+    path("dine-in/orders/<uuid:order_id>/move-table/", MoveOrderTableView.as_view()),
 ] + router.urls

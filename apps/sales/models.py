@@ -2,6 +2,7 @@ from __future__ import annotations
 import uuid
 from django.db import models
 
+
 class Sale(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     company = models.ForeignKey("accounts.Company", on_delete=models.CASCADE, related_name="sales")
@@ -24,9 +25,11 @@ class Sale(models.Model):
     order_type = models.CharField(max_length=20, default="dine_in")
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
     class Meta:
         unique_together = [("company", "invoice_no")]
         ordering = ["-created_at"]
+
 
 class SaleLine(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -41,6 +44,7 @@ class SaleLine(models.Model):
     tax_amount = models.BigIntegerField(default=0)
     total = models.BigIntegerField()
 
+
 class Payment(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name="payments")
@@ -48,6 +52,7 @@ class Payment(models.Model):
     amount = models.BigIntegerField()
     received = models.BigIntegerField(null=True, blank=True)
     change = models.BigIntegerField(null=True, blank=True)
+
 
 class SaleReturn(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -59,9 +64,11 @@ class SaleReturn(models.Model):
     refund_method = models.CharField(max_length=32, default="cash")
     processed_by = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
     class Meta:
         unique_together = [("company", "return_no")]
         ordering = ["-created_at"]
+
 
 class ReturnLine(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -74,6 +81,7 @@ class ReturnLine(models.Model):
     unit_price = models.BigIntegerField()
     refund = models.BigIntegerField()
     reason = models.CharField(max_length=32)
+
 
 class Order(models.Model):
     STATUS_CHOICES = [
@@ -102,9 +110,11 @@ class Order(models.Model):
     cancelled_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
     class Meta:
         unique_together = [("company", "order_no")]
         ordering = ["-created_at"]
+
 
 class OrderItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -115,6 +125,7 @@ class OrderItem(models.Model):
     is_component = models.BooleanField(default=False)
     is_removed = models.BooleanField(default=False)
     removed_at = models.DateTimeField(null=True, blank=True)
+    send_to_kitchen = models.BooleanField(default=True)
     name = models.CharField(max_length=200)
     sku = models.CharField(max_length=64)
     unit_price = models.BigIntegerField()
@@ -127,6 +138,7 @@ class OrderItem(models.Model):
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+
 class OrderStatusHistory(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="status_history")
@@ -134,8 +146,10 @@ class OrderStatusHistory(models.Model):
     changed_by = models.CharField(max_length=200, blank=True)
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
     class Meta:
         ordering = ["-created_at"]
+
 
 class KitchenTicket(models.Model):
     TICKET_TYPES = [('initial', 'Initial'), ('addition', 'Addition'), ('modification', 'Modification'), ('cancellation', 'Cancellation')]
@@ -149,8 +163,10 @@ class KitchenTicket(models.Model):
     note = models.TextField(blank=True)
     printed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
     class Meta:
         ordering = ["-created_at"]
+
 
 class KitchenTicketItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
