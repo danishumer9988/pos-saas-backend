@@ -180,6 +180,14 @@ def _deduct_stock(company, product, qty, reference, user_name, variant_sku=None)
 
 
 def _restore_stock(company, product, qty, reference, user_name, reason="cancelled", variant_sku=None):
+    """Restore stock that was previously deducted for an order.
+
+    These are stock corrections triggered by order edits / cancellations — NOT
+    customer sales returns. Log them as type="adjustment" with a specific
+    reason (order_cancelled / order_modified / order_removed) so they do not
+    show up under "Return" in Stock Movements (which is reserved for genuine
+    SaleReturn records).
+    """
     if product is None or product.is_ongoing:
         return
     if product.has_variants and product.variants:
@@ -196,10 +204,13 @@ def _restore_stock(company, product, qty, reference, user_name, reason="cancelle
         product.stock += qty
     product.save(update_fields=["stock", "variants", "updated_at"])
     StockMovement.objects.create(
-        company=company, product=product, type="return",
+        company=company, product=product,
+        type="adjustment",
         quantity=qty, balance_after=product.stock,
-        reference=reference, user_name=user_name,
+        reference=reference,
+        reason=f"order_{reason}",
         note=f"Order {reason}",
+        user_name=user_name,
     )
 
 
