@@ -273,3 +273,36 @@ class WaitingListEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.customer_name} ({self.party_size})"
+
+
+class StaffAttendance(models.Model):
+    STATUS_CHOICES = [
+        ("present", "Present"),
+        ("absent", "Absent"),
+        ("half_day", "Half Day"),
+        ("leave", "Leave"),
+    ]
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.ForeignKey(
+        "accounts.Company", on_delete=models.CASCADE, related_name="staff_attendance"
+    )
+    employee = models.ForeignKey(
+        "accounts.User", on_delete=models.CASCADE, related_name="attendance_records"
+    )
+    date = models.DateField()
+    status = models.CharField(
+        max_length=16, choices=STATUS_CHOICES, default="present"
+    )
+    check_in = models.TimeField(null=True, blank=True)
+    check_out = models.TimeField(null=True, blank=True)
+    note = models.TextField(blank=True)
+    marked_by = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [("company", "employee", "date")]
+        ordering = ["-date", "employee__full_name"]
+
+    def __str__(self):
+        return f"{self.employee.full_name} - {self.date} ({self.status})"

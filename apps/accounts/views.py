@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import User
+from .models import ROLE_CHOICES, User
 from .permissions import HasModulePermission
 from .serializers import (
     LoginSerializer,
@@ -29,15 +29,12 @@ from .tokens import (
 
 def _cookie_request_origin_allowed(request):
     origin = request.headers.get("Origin")
-    # Non-browser clients without an Origin header can still authenticate with
-    # an explicit bearer token; cookie-based refresh requests must be trusted.
     if not origin:
         return True
     return origin in getattr(settings, "CORS_ALLOWED_ORIGINS", [])
 
 
 def _invalid_refresh_response(detail: str = "Invalid token.") -> Response:
-    """401 response that also clears any stale refresh cookie from the browser."""
     response = Response({"detail": detail}, status=status.HTTP_401_UNAUTHORIZED)
     return clear_refresh_cookie(response)
 
@@ -143,10 +140,6 @@ class RefreshView(APIView):
 
         remember = bool(refresh.get("remember", False))
 
-        # Do NOT blacklist the presented token here. Parallel refresh calls
-        # (e.g. app boot + a 401 retry) could otherwise race: one call
-        # blacklists the token, the next fails -> logout.
-        # Logout still blacklists, so revoked cookies cannot be replayed.
         user.last_active_at = timezone.now()
         user.save(update_fields=["last_active_at"])
 
@@ -216,11 +209,7 @@ class TwoFactorView(APIView):
 
 
 class VerifySectionView(APIView):
-    """Verify a user's password + role before unlocking a sidebar section.
-
-    Returns 200 {section, unlocked, role} on success. Backend enforces the
-    role rule independently — the frontend can never grant access on its own.
-    """
+    """Verify a user's password + role before unlocking a sidebar section."""
     permission_classes = [IsAuthenticated]
 
     ALLOWED_SECTIONS = ("live-pos", "admin")
@@ -254,7 +243,6 @@ class VerifySectionView(APIView):
             )
 
         if section == "live-pos":
-            # Live POS unlock requires POS view permission (permission matrix).
             pos_perms = permissions_for(user.role).get("pos", [])
             if "view" not in pos_perms:
                 return Response(
@@ -262,14 +250,12 @@ class VerifySectionView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
         elif section == "admin":
-            # Admin section is restricted to owner/admin roles only.
             if user.role not in ("owner", "admin"):
                 return Response(
                     {"detail": "You do not have permission to access the Admin section."},
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
-        # Best-effort audit log — never let this failure block the unlock.
         try:
             from apps.ops.models import AuditEvent
             AuditEvent.objects.create(
@@ -292,3 +278,74 @@ class VerifySectionView(APIView):
         if xff:
             return xff.split(",")[0].strip()
         return request.META.get("REMOTE_ADDR")
+
+
+class RolePermissionsView(APIView):
+    """Read and update the company-level role → module → actions matrix.
+
+    - GET returns { roles, modules, actions, lockedRoles }.
+    - POST accepts { roles: { <roleKey>: { <module>: [action, …] } } } and
+      persists the overrides into CompanySettings.data["rolePermissions"].
+    - Locked roles (owner) are always returned with the full default matrix
+      and are never written by POST — that guarantees the company always has
+      at least one account with complete access.
+    """
+    permission_classes = [IsAuthenticated, IsOwnerOrAdmin]
+
+    def get(self, request):
+        from .permissions import MODULES, ALL_ACTIONS, LOCKED_ROLES, permissions_for_company
+
+        company = request.user.company
+        roles: dict[str, dict[str, list[str]]] = {}
+        for key, _label in ROLE_CHOICES:
+            roles[key] = permissions_for_company(company, key)
+        return Response({
+            "roles": roles,
+            "modules": MODULES,
+            "actions": ALL_ACTIONS,
+            "lockedRoles": list(LOCKED_ROLES),
+        })
+
+    def post(self, request):
+        from .permissions import MODULES, ALL_ACTIONS, LOCKED_ROLES
+        from apps.ops.models import CompanySettings
+
+        company = request.user.company
+        incoming = request.data.get("roles", {})
+        if not isinstance(incoming, dict):
+            return Response({"detail": "roles must be an object."}, status=400)
+
+        valid_roles = {key for key, _ in ROLE_CHOICES}
+        cleaned: dict[str, dict[str, list[str]]] = {}
+
+        for role, modules in incoming.items():
+            if role not in valid_roles or role in LOCKED_ROLES:
+                continue
+            if not isinstance(modules, dict):
+                continue
+            cleaned[role] = {}
+            for module, actions in modules.items():
+                if module not in MODULES or not isinstance(actions, list):
+                    continue
+                cleaned[role][module] = [a for a in actions if a in ALL_ACTIONS]
+
+        settings_obj, _created = CompanySettings.objects.get_or_create(company=company)
+        data = dict(settings_obj.data or {})
+        data["rolePermissions"] = cleaned
+        settings_obj.data = data
+        settings_obj.save(update_fields=["data"])
+
+        try:
+            from apps.ops.models import AuditEvent
+            AuditEvent.objects.create(
+                company=company,
+                actor=request.user,
+                action="settings.role_permissions_updated",
+                entity_type="RolePermissions",
+                entity_id="company",
+                summary=f"Role permissions updated by {request.user.full_name}",
+            )
+        except Exception:
+            pass
+
+        return Response({"ok": True})

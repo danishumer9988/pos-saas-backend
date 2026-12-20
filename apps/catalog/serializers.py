@@ -174,6 +174,9 @@ class DealSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         components_data = validated_data.pop("components_data", [])
+        # Defensive: perform_create may pass company=... which lands inside
+        # validated_data. Remove it so the kwargs below do not collide.
+        validated_data.pop("company", None)
         company = self.context["request"].user.company
         components = self._validated_components(components_data, company)
         deal = Deal.objects.create(company=company, **validated_data)
@@ -184,6 +187,7 @@ class DealSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         components_data = validated_data.pop("components_data", None)
+        validated_data.pop("company", None)
         components = None
         if components_data is not None:
             components = self._validated_components(components_data, instance.company)

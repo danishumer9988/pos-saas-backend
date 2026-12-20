@@ -7,6 +7,7 @@ from .views import (
     PasswordResetRequestView,
     PasswordResetView,
     RefreshView,
+    RolePermissionsView,
     SignupView,
     TwoFactorView,
     UserViewSet,
@@ -26,4 +27,5 @@ urlpatterns = [
     path("reset-password/", PasswordResetView.as_view()),
     path("two-factor/", TwoFactorView.as_view()),
     path("verify-section/", VerifySectionView.as_view()),
+    path("role-permissions/", RolePermissionsView.as_view()),
 ] + router.urls

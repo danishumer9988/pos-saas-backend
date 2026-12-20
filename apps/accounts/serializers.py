@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import Company, User
-from .permissions import permissions_for
+from .permissions import permissions_for_company
 
 
 class UserPublicSerializer(serializers.ModelSerializer):
@@ -33,7 +33,7 @@ class UserPublicSerializer(serializers.ModelSerializer):
         return data
 
     def get_permissions(self, obj: User):
-        return permissions_for(obj.role)
+        return permissions_for_company(obj.company, obj.role)
 
     def validate_password(self, value):
         try:

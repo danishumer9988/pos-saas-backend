@@ -19,6 +19,7 @@ from .counter_views import (
     ResolvePOSDeviceView,
     SelectPOSCounterView,
 )
+from .attendance_views import StaffAttendanceViewSet
 
 router = DefaultRouter()
 router.register("floors", FloorViewSet, basename="floors")
@@ -32,6 +33,7 @@ router.register("pos-counters", POSCounterViewSet, basename="pos-counters")
 router.register("cashier-assignments", CashierAssignmentViewSet, basename="cashier-assignments")
 router.register("reservations", ReservationViewSet, basename="reservations")
 router.register("waitlist", WaitingListViewSet, basename="waitlist")
+router.register("attendance", StaffAttendanceViewSet, basename="staff-attendance")
 
 urlpatterns = [
     path("settings/", SettingsView.as_view()),
