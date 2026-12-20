@@ -49,6 +49,7 @@ class StockAdjustmentView(APIView):
     def post(self, request):
         data = request.data
         product_id = data.get("productId")
+        variant_sku = str(data.get("variantSku") or "").strip()
         direction = data.get("direction", "decrease")
         quantity = int(data.get("quantity") or 0)
         reason = data.get("reason", "correction")
@@ -67,14 +68,54 @@ class StockAdjustmentView(APIView):
             except Product.DoesNotExist:
                 return Response({"detail": "Product not found."}, status=404)
 
-            delta = quantity if direction == "increase" else -quantity
-            if product.stock + delta < 0:
+            if product.is_ongoing:
                 return Response(
-                    {"detail": "Adjustment would take stock below zero."}, status=400
+                    {"detail": "This product is ongoing (no stock tracking) and cannot be adjusted."},
+                    status=400,
                 )
 
-            product.stock += delta
-            product.save(update_fields=["stock"])
+            delta = quantity if direction == "increase" else -quantity
+            movement_note = note or ""
+
+            variants = list(product.variants or [])
+            is_variant_product = bool(product.has_variants and variants)
+
+            if is_variant_product:
+                if not variant_sku:
+                    return Response(
+                        {"detail": "This product has variants. Select a variant to adjust."},
+                        status=400,
+                    )
+                variant = next((v for v in variants if v.get("sku") == variant_sku), None)
+                if variant is None:
+                    return Response({"detail": "Variant not found."}, status=404)
+
+                new_variant_stock = int(variant.get("stock", 0)) + delta
+                if new_variant_stock < 0:
+                    return Response(
+                        {"detail": "Adjustment would take variant stock below zero."},
+                        status=400,
+                    )
+                variant["stock"] = new_variant_stock
+                product.variants = variants
+                product.stock = sum(int(v.get("stock", 0)) for v in variants)
+                movement_note = (
+                    (movement_note + f" [variant {variant.get('label') or variant_sku}]").strip()
+                )
+            else:
+                if variant_sku:
+                    return Response(
+                        {"detail": "This product does not have variants."},
+                        status=400,
+                    )
+                if product.stock + delta < 0:
+                    return Response(
+                        {"detail": "Adjustment would take stock below zero."},
+                        status=400,
+                    )
+                product.stock += delta
+
+            product.save(update_fields=["stock", "variants", "updated_at"])
 
             ref = f"ADJ-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:4].upper()}"
             movement = StockMovement.objects.create(
@@ -85,7 +126,7 @@ class StockAdjustmentView(APIView):
                 balance_after=product.stock,
                 reference=ref,
                 reason=reason,
-                note=note,
+                note=movement_note,
                 user_name=request.user.full_name,
             )
             return Response(StockMovementSerializer(movement).data)
